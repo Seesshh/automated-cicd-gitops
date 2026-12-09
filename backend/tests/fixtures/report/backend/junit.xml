@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="1" tests="4" time="0.420">
+<testcase classname="tests.test_api" name="test_health" time="0.010"/>
+<testcase classname="tests.test_api" name="test_runs_empty" time="0.020"/>
+<testcase classname="tests.test_api" name="test_broken" time="0.300"><failure message="assert 1 == 2">def test_broken():
+&gt;       assert 1 == 2
+E       assert 1 == 2</failure></testcase>
+<testcase classname="tests.test_api" name="test_later" time="0.000"><skipped type="pytest.skip" message="not ready">skip</skipped></testcase>
+</testsuite></testsuites>

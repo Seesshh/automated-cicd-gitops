@@ -1,0 +1,75 @@
+# Production-like local stack: PostgreSQL, migrations, API, worker and the
+# nginx-served frontend. Start with:  docker compose up --build
+# Dashboard: http://localhost:8080   API docs: http://localhost:8000/docs
+name: pipeline-dashboard
+
+x-backend-env: &backend-env
+  APP_ENV: compose
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dashboard}:${POSTGRES_PASSWORD:-dashboard}@db:5432/${POSTGRES_DB:-dashboard}
+  CORS_ORIGINS: ""
+  KUBERNETES_ENABLED: "false"
+  LOCAL_PIPELINE_ENABLED: "false"
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dashboard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dashboard}
+      POSTGRES_DB: ${POSTGRES_DB:-dashboard}
+    volumes:
+      - pgdata:/var/lib/postgresql   # PostgreSQL 18 images expect the volume here
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  migrate:
+    build: { context: ./backend }
+    image: pipeline-dashboard-backend:compose
+    command: ["alembic", "upgrade", "head"]
+    env_file: [{ path: .env, required: false }]
+    environment: *backend-env
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  backend:
+    image: pipeline-dashboard-backend:compose
+    env_file: [{ path: .env, required: false }]
+    environment:
+      <<: *backend-env
+      RUN_BACKGROUND_JOBS: "false"   # the worker service polls; the API only serves
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  worker:
+    image: pipeline-dashboard-backend:compose
+    command: ["python", "-m", "app.worker"]
+    env_file: [{ path: .env, required: false }]
+    environment: *backend-env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=2)"]
+      interval: 15s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  frontend:
+    build: { context: ./frontend }
+    image: pipeline-dashboard-frontend:compose
+    environment:
+      BACKEND_UPSTREAM: http://backend:8000
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on: [backend]
+    restart: unless-stopped
+
+volumes:
+  pgdata:

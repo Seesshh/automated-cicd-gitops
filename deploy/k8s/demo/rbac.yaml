@@ -1,0 +1,27 @@
+# Least privilege: the demo pods may only read pods in their own namespace,
+# which is how each pod reports the replicas the Kubernetes API sees.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pipeline-demo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pod-reader
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pipeline-demo-pod-reader
+subjects:
+  - kind: ServiceAccount
+    name: pipeline-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pod-reader

@@ -1,0 +1,66 @@
+# Two replicas of the backend image built by the pipeline, running the
+# stand-alone pod self-report (python -m app.podinfo --serve). Each pod answers
+# with JSON describing itself: pod, node, IP, image, non-root user and the
+# replicas the Kubernetes API sees. Delete a pod and the Deployment replaces it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pipeline-demo
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app.kubernetes.io/name: pipeline-demo }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: pipeline-demo }
+    spec:
+      serviceAccountName: pipeline-demo
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: podinfo
+          # Built locally by deploy/scripts/k8s-demo.sh (or the CI job) and loaded
+          # into the cluster's container runtime. `Never` proves Kubernetes runs
+          # the image Docker just built rather than pulling one from a registry.
+          image: pipeline-dashboard-backend:local
+          imagePullPolicy: Never
+          command: ["python", "-m", "app.podinfo", "--serve", "--port", "8080"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            # Downward API: Kubernetes tells the pod who and where it is.
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: POD_SERVICE_ACCOUNT
+              valueFrom: { fieldRef: { fieldPath: spec.serviceAccountName } }
+            - name: CPU_LIMIT
+              valueFrom: { resourceFieldRef: { containerName: podinfo, resource: limits.cpu, divisor: 1m } }
+            - name: MEMORY_LIMIT
+              valueFrom: { resourceFieldRef: { containerName: podinfo, resource: limits.memory, divisor: 1Mi } }
+            - name: DEMO_IMAGE
+              value: pipeline-dashboard-backend:local
+            - name: DEMO_SELECTOR
+              value: app.kubernetes.io/name=pipeline-demo
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 25m, memory: 48Mi }
+            limits: { cpu: 250m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

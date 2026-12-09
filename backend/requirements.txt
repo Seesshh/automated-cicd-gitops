@@ -1,0 +1,11 @@
+# Runtime dependencies (installed in the Docker image and by ./backend.sh)
+fastapi==0.162.0
+uvicorn[standard]==0.54.0
+SQLAlchemy==2.1.8
+alembic==1.20.1
+pydantic==2.14.3
+pydantic-settings==2.16.2
+httpx==0.28.1
+psycopg[binary]==3.3.8
+kubernetes==37.0.2
+defusedxml==0.7.1

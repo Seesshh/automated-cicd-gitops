@@ -1,0 +1,25 @@
+# Lets the dashboard read (only read) its own Argo CD Application.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pipeline-dashboard-reader
+  namespace: argocd
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [pipeline-dashboard]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pipeline-dashboard-reader
+  namespace: argocd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pipeline-dashboard-reader
+subjects:
+  - kind: ServiceAccount
+    name: dashboard-reader
+    namespace: pipeline-dashboard

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.75">
+    <testsuite name="src/components/StatusBadge.test.tsx" timestamp="2026-11-06T10:00:00.000Z" hostname="host" tests="2" failures="0" errors="0" skipped="0" time="0.05">
+        <testcase classname="src/components/StatusBadge.test.tsx" name="StatusBadge &gt; renders success" time="0.02"></testcase>
+        <testcase classname="src/components/StatusBadge.test.tsx" name="StatusBadge &gt; renders simulated distinctly" time="0.03"></testcase>
+    </testsuite>
+</testsuites>

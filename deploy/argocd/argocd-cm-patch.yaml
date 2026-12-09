@@ -1,0 +1,9 @@
+# Poll Git every 60 s (+ up to 15 s jitter) instead of the default 120 s + 60 s.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+  namespace: argocd
+data:
+  timeout.reconciliation: 60s
+  timeout.reconciliation.jitter: 15s

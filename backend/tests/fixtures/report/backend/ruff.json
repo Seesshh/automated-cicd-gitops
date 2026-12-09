@@ -1,0 +1,1 @@
+[{"code":"F401","filename":"/repo/backend/app/x.py","location":{"column":8,"row":3},"message":"`os` imported but unused","end_location":{"column":10,"row":3},"fix":null,"noqa_row":3,"url":"https://docs.astral.sh/ruff/rules/unused-import"}]

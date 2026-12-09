@@ -1,0 +1,19 @@
+# Deployed by Argo CD (deploy/argocd/application.yaml).
+# CI's `gitops` job rewrites the images: block with the new tag@digest on every
+# push to main. Until then, run deploy/scripts/configure-gitops.sh <github-owner>.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: pipeline-dashboard-backend
+    newName: ghcr.io/your-github-user/pipeline-dashboard-backend
+    newTag: main
+  - name: pipeline-dashboard-frontend
+    newName: ghcr.io/your-github-user/pipeline-dashboard-frontend
+    newTag: main
+patches:
+  - path: frontend-nodeport.yaml
+# Optional, needs a NetworkPolicy-enforcing CNI (minikube start --cni=calico):
+# components:
+#   - ../../components/network-policies

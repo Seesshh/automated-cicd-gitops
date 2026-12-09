@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pipeline-demo
+  labels:
+    # Same hardening as the real application: pods must run non-root, drop all
+    # capabilities and use the default seccomp profile.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

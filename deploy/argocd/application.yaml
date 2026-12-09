@@ -1,0 +1,41 @@
+# Argo CD watches deploy/k8s/overlays/minikube on main and keeps the cluster equal
+# to it: automated sync, prune and self-heal. deploy/scripts/argocd-install.sh
+# replaces the repoURL with your repository.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pipeline-dashboard
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    notifications.argoproj.io/subscribe.on-sync-running.dashboard: ""
+    notifications.argoproj.io/subscribe.on-sync-succeeded.dashboard: ""
+    notifications.argoproj.io/subscribe.on-sync-failed.dashboard: ""
+    notifications.argoproj.io/subscribe.on-health-degraded.dashboard: ""
+spec:
+  project: pipeline-dashboard
+  source:
+    repoURL: https://github.com/your-github-user/automated-cicd-gitops.git
+    targetRevision: main
+    path: deploy/k8s/overlays/minikube
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: pipeline-dashboard
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff: { duration: 10s, factor: 2, maxDuration: 3m }
+  revisionHistoryLimit: 20
+  ignoreDifferences:
+    # The HPA owns backend-api's replica count.
+    - group: apps
+      kind: Deployment
+      name: backend-api
+      jsonPointers: [/spec/replicas]

@@ -1,0 +1,35 @@
+[project]
+name = "pipeline-dashboard-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+description = "Backend for the CI/CD and GitOps dashboard"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "S", "SIM", "RUF"]
+ignore = [
+  "B008",   # FastAPI's Depends() in defaults is the intended pattern
+  "S603",   # subprocess with a list of arguments is deliberate in the local runner
+  "S607",   # git/docker are found on PATH by design
+  "S104",   # binding 0.0.0.0 is required inside containers
+  "RUF001", "RUF002", "RUF003",  # the ellipsis character in messages is intended
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "S310"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+  "ignore::DeprecationWarning:kubernetes.*",
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/worker.py", "app/smoke.py"]

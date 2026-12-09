@@ -1,0 +1,81 @@
+# Read-only identity shared by the API and the worker: they observe the cluster,
+# they never change it (Argo CD does that from Git).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dashboard-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dashboard-reader
+rules:
+  - apiGroups: [""]
+    resources: [pods, events, services]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dashboard-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dashboard-reader
+subjects:
+  - kind: ServiceAccount
+    name: dashboard-reader
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-worker
+  annotations: { argocd.argoproj.io/sync-wave: "2" }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # never two pollers at once
+  selector:
+    matchLabels: { app.kubernetes.io/name: backend-worker }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: backend-worker }
+    spec:
+      serviceAccountName: dashboard-reader
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: pipeline-dashboard-backend
+          command: ["python", "-m", "app.worker"]
+          ports:
+            - { name: health, containerPort: 8001 }
+          envFrom:
+            - configMapRef: { name: backend-config }
+            - secretRef: { name: pipeline-dashboard-secrets }
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { cpu: 500m, memory: 384Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,1 @@
+{"environment": "minikube", "gitops_repository": "example/pipeline-dashboard", "gitops_revision": "feedc0ffee1234567890", "images": {"backend": "ghcr.io/example/pipeline-dashboard-backend:sha-abc1234@sha256:1111111111111111111111111111111111111111111111111111111111111111"}}

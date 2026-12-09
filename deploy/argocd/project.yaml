@@ -1,0 +1,27 @@
+# Fences the application in: one source repo, one namespace, a fixed list of kinds.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: pipeline-dashboard
+  namespace: argocd
+spec:
+  description: Pipeline Dashboard on Minikube
+  sourceRepos:
+    - https://github.com/your-github-user/automated-cicd-gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: pipeline-dashboard
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace }
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: Deployment }
+    - { group: apps, kind: StatefulSet }
+    - { group: batch, kind: Job }
+    - { group: autoscaling, kind: HorizontalPodAutoscaler }
+    - { group: policy, kind: PodDisruptionBudget }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: rbac.authorization.k8s.io, kind: Role }
+    - { group: rbac.authorization.k8s.io, kind: RoleBinding }

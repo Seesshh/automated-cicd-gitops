@@ -1,0 +1,16 @@
+# Real Kubernetes deployment WITHOUT GitHub or a registry:
+#   deploy/scripts/deploy-local.sh
+# builds both images inside Minikube (tag `local`) and applies this overlay with
+# kubectl. Argo CD is not involved, so the dashboard shows the cluster but no
+# Argo CD application for this mode.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: pipeline-dashboard-backend
+    newTag: local
+  - name: pipeline-dashboard-frontend
+    newTag: local
+patches:
+  - path: frontend-nodeport.yaml

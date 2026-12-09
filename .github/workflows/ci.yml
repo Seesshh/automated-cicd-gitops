@@ -1,0 +1,368 @@
+# CI/CD pipeline: lint + test both apps, build images, publish them when
+# registry credentials exist, pin the new digests in the GitOps manifests, and
+# upload one `pipeline-report` artefact that the dashboard backend ingests.
+#
+# Configuration (Settings -> Secrets and variables -> Actions):
+#   Variables
+#     REGISTRY            ghcr (default) | dockerhub
+#     DOCKERHUB_NAMESPACE your Docker Hub user/org (only for REGISTRY=dockerhub)
+#     GITOPS_ENABLED      "true" to update deploy/k8s/overlays/minikube after a push to main
+#     GITOPS_REPOSITORY   optional owner/repo of a separate GitOps repo (default: this repo)
+#     IMAGE_PLATFORMS     default linux/amd64,linux/arm64
+#   Secrets
+#     DOCKERHUB_USERNAME, DOCKERHUB_TOKEN   only for REGISTRY=dockerhub
+#     GITOPS_DEPLOY_KEY                     only with a separate GITOPS_REPOSITORY (SSH key with write access)
+# GHCR needs no secret: the built-in GITHUB_TOKEN is used.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.14"
+  NODE_VERSION: "24"
+
+jobs:
+  backend:
+    name: backend (lint + test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: dashboard
+          POSTGRES_PASSWORD: dashboard
+          POSTGRES_DB: dashboard
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dashboard" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Ruff lint
+        run: |
+          mkdir -p ../reports/backend
+          ruff check app tests --output-format json --output-file ../reports/backend/ruff.json --exit-zero
+          ruff check app tests --output-format github
+      - name: Ruff format check
+        run: ruff format --check app tests
+      - name: Migrations apply cleanly to PostgreSQL
+        env:
+          DATABASE_URL: postgresql://dashboard:dashboard@localhost:5432/dashboard
+        run: |
+          alembic upgrade head
+          alembic check
+      - name: Tests
+        # The suite uses its own throwaway SQLite database; the step above
+        # proves the same migrations work on PostgreSQL.
+        run: >
+          pytest -q --junitxml=../reports/backend/junit.xml
+          --cov=app --cov-report=json:../reports/backend/coverage.json --cov-report=term
+          --cov-fail-under=80
+      - name: Upload backend reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-backend
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  frontend:
+    name: frontend (lint + test + build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: ESLint
+        run: |
+          mkdir -p ../reports/frontend
+          npx eslint . -f json -o ../reports/frontend/eslint.json || true
+          npx eslint .
+      - name: Type check
+        run: npm run typecheck
+      - name: Tests
+        run: >
+          npx vitest run --reporter=default --reporter=junit
+          --outputFile.junit=../reports/frontend/junit.xml
+          --coverage --coverage.reporter=text --coverage.reporter=json-summary
+          --coverage.reportsDirectory=../reports/frontend/coverage
+      - name: Production build
+        run: npx vite build
+      - name: Collect coverage summary
+        if: always()
+        run: cp ../reports/frontend/coverage/coverage-summary.json ../reports/frontend/ 2>/dev/null || true
+      - name: Upload frontend reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-frontend
+          path: |
+            reports/
+            !reports/frontend/coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  images:
+    name: image (${{ matrix.component }})
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+    env:
+      REGISTRY_KIND: ${{ vars.REGISTRY || 'ghcr' }}
+      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve image name and credentials
+        id: target
+        env:
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+          HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"   # registries require lower case
+          if [[ "$REGISTRY_KIND" == "dockerhub" ]]; then
+            image="docker.io/${DOCKERHUB_NAMESPACE:-$owner}/pipeline-dashboard-${{ matrix.component }}"
+            can_push=$HAS_DOCKERHUB
+          else
+            image="ghcr.io/${owner}/pipeline-dashboard-${{ matrix.component }}"
+            can_push=true
+          fi
+          push=false
+          if [[ "$PUBLISH" == "true" && "$can_push" == "true" ]]; then push=true; fi
+          if [[ "$PUBLISH" == "true" && "$can_push" != "true" ]]; then
+            echo "::warning::Registry credentials missing for $REGISTRY_KIND; building without publishing."
+          fi
+          {
+            echo "image=$image"
+            echo "push=$push"
+            echo "platforms=$([[ $push == true ]] && echo "${{ vars.IMAGE_PLATFORMS || 'linux/amd64,linux/arm64' }}" || echo linux/amd64)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v4
+        if: steps.target.outputs.push == 'true'
+      - uses: docker/setup-buildx-action@v4
+      - name: Log in to GHCR
+        if: steps.target.outputs.push == 'true' && env.REGISTRY_KIND != 'dockerhub'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Docker Hub
+        if: steps.target.outputs.push == 'true' && env.REGISTRY_KIND == 'dockerhub'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.target.outputs.image }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=ref,event=pr
+      - name: Build${{ steps.target.outputs.push == 'true' && ' and push' || '' }}
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.component }}
+          platforms: ${{ steps.target.outputs.platforms }}
+          push: ${{ steps.target.outputs.push == 'true' }}
+          load: ${{ steps.target.outputs.push != 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      - name: Record image metadata
+        env:
+          IMAGE: ${{ steps.target.outputs.image }}
+          PUSHED: ${{ steps.target.outputs.push }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          PLATFORMS: ${{ steps.target.outputs.platforms }}
+        run: |
+          mkdir -p reports/images
+          first_tag=$(echo "$TAGS" | head -1 | sed 's/.*://')
+          size=null
+          if [[ "$PUSHED" != "true" ]]; then size=$(docker image inspect "$IMAGE:$first_tag" --format '{{.Size}}' 2>/dev/null || echo null); fi
+          jq -n --arg c "${{ matrix.component }}" --arg repo "$IMAGE" --arg digest "$DIGEST" \
+                --arg tags "$TAGS" --arg platforms "$PLATFORMS" --argjson pushed "$PUSHED" --argjson size "$size" \
+            '{component: $c, repository: $repo, digest: (if $digest == "" then null else $digest end),
+              tags: ($tags | split("\n") | map(select(. != "") | split(":") | last)),
+              platforms: ($platforms | split(",")), pushed: $pushed, size_bytes: $size}' \
+            > "reports/images/${{ matrix.component }}.json"
+          cat "reports/images/${{ matrix.component }}.json"
+      - name: Upload image metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-image-${{ matrix.component }}
+          path: reports/
+          retention-days: 7
+
+  kubernetes-demo:
+    # Proves Docker and Kubernetes inside the pipeline itself: builds the backend
+    # image with Docker, loads it into a throw-away kind cluster, runs it as two
+    # pods behind a Service, calls the Service from inside the cluster, deletes a
+    # pod to show self-healing, and uploads the proof (k8s-proof.json/.html).
+    name: kubernetes demo (kind)
+    needs: backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create a kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: pipeline
+          wait: 120s
+      - name: Docker and Kubernetes versions
+        run: |
+          docker version
+          kubectl version
+          kubectl get nodes -o wide
+      - name: Build, deploy and prove (with self-healing test)
+        run: deploy/scripts/k8s-demo.sh up --heal --cluster kind
+      - name: Show the cluster state
+        if: always()
+        run: |
+          kubectl -n pipeline-demo get deploy,rs,pods,svc -o wide || true
+          kubectl -n pipeline-demo logs -l app.kubernetes.io/name=pipeline-demo --tail=20 --prefix || true
+      - name: Upload proof
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: k8s-proof
+          path: demo-output/
+          if-no-files-found: warn
+          retention-days: 30
+
+  gitops:
+    name: update GitOps manifests
+    needs: images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GITOPS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: gitops-minikube
+      cancel-in-progress: false
+    permissions:
+      contents: write   # used only when the manifests live in this repository
+    env:
+      GITOPS_REPOSITORY: ${{ vars.GITOPS_REPOSITORY || github.repository }}
+      OVERLAY: deploy/k8s/overlays/minikube
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the guard in pin_image.sh needs history
+      - name: Check out the GitOps repository (separate repo, deploy key)
+        if: vars.GITOPS_REPOSITORY != '' && vars.GITOPS_REPOSITORY != github.repository
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.GITOPS_REPOSITORY }}
+          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}
+          path: .gitops
+      - name: Check out the GitOps manifests (this repo, latest main)
+        if: vars.GITOPS_REPOSITORY == '' || vars.GITOPS_REPOSITORY == github.repository
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: .gitops
+          fetch-depth: 20
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: report-image-*
+          merge-multiple: true
+          path: collected
+      - name: Install kustomize
+        run: |
+          curl -sSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_amd64.tar.gz" | tar xz -C /usr/local/bin kustomize
+          kustomize version
+      - name: Pin images, commit and push
+        run: |
+          if ! jq -e '.pushed' collected/images/backend.json >/dev/null; then
+            echo "::notice::Images were not published (no registry credentials); manifests left unchanged."
+            echo '{}' > deploy.json
+          else
+            ci/pin_image.sh .gitops "$OVERLAY" collected/images deploy.json
+          fi
+          mkdir -p reports/deploy && cp deploy.json reports/deploy/deploy.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: report-deploy
+          path: reports/
+          retention-days: 7
+
+  report:
+    name: pipeline report
+    needs: [backend, frontend, images, gitops]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: report-*
+          merge-multiple: true
+          path: collected
+      - name: Assemble pipeline-report
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          find collected -type f | sort
+          # deploy.json of '{}' means nothing was deployed: drop it.
+          if [[ -f collected/deploy/deploy.json ]] && ! jq -e '.gitops_revision' collected/deploy/deploy.json >/dev/null; then
+            rm collected/deploy/deploy.json
+          fi
+          python3 ci/build_report.py collected pipeline-report
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pipeline-report
+          path: pipeline-report/
+          retention-days: 30

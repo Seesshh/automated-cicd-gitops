@@ -1,0 +1,1 @@
+{"component": "backend", "repository": "ghcr.io/example/pipeline-dashboard-backend", "tags": ["sha-abc1234", "main"], "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "platforms": ["linux/amd64", "linux/arm64"], "pushed": true, "size_bytes": 61234567, "vulnerabilities": {"critical": 0, "high": 2}}

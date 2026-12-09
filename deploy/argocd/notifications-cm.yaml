@@ -1,0 +1,36 @@
+# Argo CD Notifications -> dashboard backend (inside the cluster, no tunnel).
+# The token comes from argocd-notifications-secret (key dashboard-token), which
+# argocd-install.sh creates from ARGOCD_WEBHOOK_TOKEN in your .env.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-notifications-cm
+  namespace: argocd
+data:
+  service.webhook.dashboard: |
+    url: http://backend.pipeline-dashboard.svc.cluster.local:8000/api/v1/webhooks/argocd
+    headers:
+      - name: Authorization
+        value: Bearer $dashboard-token
+      - name: Content-Type
+        value: application/json
+  template.dashboard-event: |
+    webhook:
+      dashboard:
+        method: POST
+        body: |
+          {"app": "{{.app.metadata.name}}", "revision": "{{.app.status.sync.revision}}",
+           "sync": "{{.app.status.sync.status}}", "health": "{{.app.status.health.status}}",
+           "phase": "{{.app.status.operationState.phase}}"}
+  trigger.on-sync-running: |
+    - when: app.status.operationState != nil and app.status.operationState.phase in ['Running']
+      send: [dashboard-event]
+  trigger.on-sync-succeeded: |
+    - when: app.status.operationState != nil and app.status.operationState.phase in ['Succeeded']
+      send: [dashboard-event]
+  trigger.on-sync-failed: |
+    - when: app.status.operationState != nil and app.status.operationState.phase in ['Error', 'Failed']
+      send: [dashboard-event]
+  trigger.on-health-degraded: |
+    - when: app.status.health.status == 'Degraded'
+      send: [dashboard-event]
