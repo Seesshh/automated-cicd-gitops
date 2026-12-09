@@ -270,7 +270,7 @@ The whole dashboard on Minikube, no GitHub needed:
 
 ```bash
 deploy/scripts/minikube-up.sh
-deploy/scripts/deploy-local.sh           # builds both images in Minikube, applies overlays/local
+deploy/scripts/deploy-local.sh           # builds both images with Docker, loads them into Minikube, applies overlays/local
 minikube service frontend -n pipeline-dashboard
 ```
 
@@ -283,6 +283,35 @@ deploy/scripts/configure-gitops.sh <your-github-user>
 git commit -am "Configure GitOps" && git push      # CI builds, publishes and pins the image digests
 deploy/scripts/argocd-install.sh                   # installs Argo CD and the Application
 ```
+
+---
+
+## Step 12 (optional): Argo CD without a registry (GitHub repo only)
+
+Argo CD deploys from Git, so the project must be on GitHub. This variant needs no registry and no CI secrets: Argo CD syncs `deploy/k8s/overlays/local`, which uses the images `deploy-local.sh` built and loaded into Minikube.
+
+```bash
+brew install gh && gh auth login                       # once
+git init -b main 2>/dev/null; git add -A && git commit -m "Initial import"
+gh repo create automated-cicd-gitops --public --source . --push
+deploy/scripts/configure-gitops.sh <your-github-user>
+git commit -am "Point Argo CD at my repository" && git push
+ARGOCD_PATH=deploy/k8s/overlays/local deploy/scripts/argocd-install.sh
+kubectl -n argocd get application pipeline-dashboard    # SYNC STATUS Synced, HEALTH Healthy
+```
+
+Argo CD UI: `kubectl -n argocd port-forward svc/argocd-server 8443:443`, then https://localhost:8443 (accept the certificate warning), user `admin`, password printed by the script.
+
+Show GitOps in action:
+
+```bash
+kubectl -n pipeline-dashboard delete deployment frontend      # self-heal: Argo CD recreates it within seconds
+# change replicas: 2 -> 3 in deploy/k8s/base/frontend.yaml, then
+git commit -am "Scale frontend to 3" && git push              # Argo CD applies it within about 60 s
+kubectl -n pipeline-dashboard get pods -w
+```
+
+The dashboard's **Kubernetes & Argo CD** page shows the Application as Synced / Healthy with its Git revision.
 
 ---
 

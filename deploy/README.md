@@ -52,7 +52,7 @@ minikube service frontend -n pipeline-dashboard        # opens the dashboard
 ```
 
 The script:
-1. Builds `pipeline-dashboard-backend:local` and `pipeline-dashboard-frontend:local` inside Minikube (`minikube image build`).
+1. Builds `pipeline-dashboard-backend:local` and `pipeline-dashboard-frontend:local` with Docker and loads them into Minikube (`minikube image load`).
 2. Creates or updates the Secret from `.env`.
 3. Re-creates the migration Job and applies `overlays/local`.
 4. Waits for Postgres, the migration and all three Deployments.

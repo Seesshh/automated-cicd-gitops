@@ -3,8 +3,17 @@
 #   deploy/scripts/argocd-install.sh [https://github.com/<owner>/<repo>.git]
 # Without an argument the repo URL comes from `git remote get-url origin`.
 # The repository must be pushed to GitHub (public, or add credentials in Argo CD).
+#
+# ARGOCD_PATH picks the overlay Argo CD syncs (default deploy/k8s/overlays/minikube,
+# which needs CI to publish images). Without a registry, sync the images you built
+# and loaded into Minikube with deploy-local.sh:
+#   ARGOCD_PATH=deploy/k8s/overlays/local deploy/scripts/argocd-install.sh
 source "$(dirname "$0")/common.sh"
 require_cluster
+
+ARGOCD_PATH=${ARGOCD_PATH:-deploy/k8s/overlays/minikube}
+[[ "$ARGOCD_PATH" =~ ^deploy/k8s/overlays/[a-z0-9-]+$ && -d "$ROOT_DIR/$ARGOCD_PATH" ]] \
+  || die "ARGOCD_PATH must be an overlay folder such as deploy/k8s/overlays/local"
 
 repo_url=${1:-$(git -C "$ROOT_DIR" remote get-url origin 2>/dev/null || true)}
 [[ -n "$repo_url" ]] || die "Pass the repository URL: $0 https://github.com/<owner>/<repo>.git"
@@ -42,11 +51,13 @@ kubectl apply -f "$ROOT_DIR/deploy/argocd/worker-rbac.yaml" >/dev/null 2>&1 || {
 
 info "Registering the application"
 for f in project.yaml application.yaml; do
-  sed -E "s#https://github.com/[^/ ]+/[^/ ]+\.git#${repo_url}#" "$ROOT_DIR/deploy/argocd/$f" | kubectl apply -f - >/dev/null
+  sed -E -e "s#https://github.com/[^/ ]+/[^/ ]+\.git#${repo_url}#" \
+         -e "s#path: deploy/k8s/overlays/minikube#path: ${ARGOCD_PATH}#" \
+    "$ROOT_DIR/deploy/argocd/$f" | kubectl apply -f - >/dev/null
 done
 
 password=$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' 2>/dev/null | base64 --decode || true)
-info "Argo CD is syncing deploy/k8s/overlays/minikube from $repo_url"
+info "Argo CD is syncing $ARGOCD_PATH from $repo_url"
 echo "    UI:       kubectl -n argocd port-forward svc/argocd-server 8443:443   ->  https://localhost:8443"
 echo "    Login:    admin / ${password:-<see argocd-initial-admin-secret>}"
 echo "    Status:   kubectl -n argocd get application pipeline-dashboard"
