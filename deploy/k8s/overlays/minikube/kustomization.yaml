@@ -7,10 +7,10 @@ resources:
   - ../../base
 images:
   - name: pipeline-dashboard-backend
-    newName: ghcr.io/yuktaashok/pipeline-dashboard-backend
+    newName: ghcr.io/seesshh/pipeline-dashboard-backend
     newTag: main
   - name: pipeline-dashboard-frontend
-    newName: ghcr.io/yuktaashok/pipeline-dashboard-frontend
+    newName: ghcr.io/seesshh/pipeline-dashboard-frontend
     newTag: main
 patches:
   - path: frontend-nodeport.yaml

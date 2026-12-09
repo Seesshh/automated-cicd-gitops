@@ -16,7 +16,7 @@ metadata:
 spec:
   project: pipeline-dashboard
   source:
-    repoURL: https://github.com/yuktaashok/automated-cicd-gitops.git
+    repoURL: https://github.com/Seesshh/automated-cicd-gitops.git
     targetRevision: main
     path: deploy/k8s/overlays/minikube
   destination:
