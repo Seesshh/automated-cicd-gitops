@@ -1,7 +1,7 @@
 # Backend image: runs the API (default), the worker (`python -m app.worker`),
 # migrations (`alembic upgrade head`) and the smoke test (`python -m app.smoke`).
 
-FROM python:3.14-slim AS build
+FROM python:3.15-slim AS build
 WORKDIR /app
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 RUN python -m venv /opt/venv
@@ -9,7 +9,7 @@ ENV PATH=/opt/venv/bin:$PATH
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-FROM python:3.14-slim AS runtime
+FROM python:3.15-slim AS runtime
 ARG GIT_SHA=unknown
 ARG BUILD_TIME=unknown
 LABEL org.opencontainers.image.title="pipeline-dashboard-backend" \
